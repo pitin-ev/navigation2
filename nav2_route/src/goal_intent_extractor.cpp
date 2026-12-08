@@ -254,13 +254,26 @@ Route GoalIntentExtractor::pruneStartandGoal(
   float vpy = start_.pose.position.y - first->coords.y;
   float dot_prod = utils::normalizedDot(vrx, vry, vpx, vpy);
   Coordinates closest_pt_on_edge = utils::findClosestPoint(start_, first->coords, next->coords);
-  if (dot_prod > EPSILON &&  // A projection exists
+  // pitin: never prune the only edge. A robot that overshot the start node of a
+  // single-edge request (e.g. stopped 0.2 m past node A, then sent A->B) would get a
+  // route with 0 edges and a 1-pose path; the controller then has nothing to follow
+  // and the task fails by progress timeout. Keeping the edge lets the controller
+  // project the robot onto it and continue.
+  if (pruned_route.edges.size() > 1u &&
+    dot_prod > EPSILON &&  // A projection exists
     hypotf(vpx, vpy) > min_dist_from_start_ &&  // We're not on the node to prune entire edge
     utils::distance(closest_pt_on_edge, start_) <= max_dist_from_edge_)  // Close enough to edge
   {
     // Record the pruned edge information if its the same edge as previously routed so that
     // the tracker can seed this information into its state to proceed with its task losslessly
-    if (last_curr_edge && last_curr_edge->edgeid == pruned_route.edges.front()->edgeid) {
+    // pitin: also on the first request. Without it the path starts at the next node and
+    // the tracker waits for that node as a start node (boundary radius only). A robot
+    // that stopped just past the first node then cuts straight to the path, may never
+    // enter the boundary radius, and tracking never completes (observed in the amr1
+    // route simulation: 0.13 m past node 11, route 11->5->4->3 hung after the goal).
+    if (first_time ||
+      (last_curr_edge && last_curr_edge->edgeid == pruned_route.edges.front()->edgeid))
+    {
       rerouting_info.closest_pt_on_edge = closest_pt_on_edge;
       rerouting_info.curr_edge = pruned_route.edges.front();
     }
@@ -285,7 +298,9 @@ Route GoalIntentExtractor::pruneStartandGoal(
 
   dot_prod = utils::normalizedDot(vrx, vry, vpx, vpy);
   closest_pt_on_edge = utils::findClosestPoint(goal_, next->coords, last->coords);
-  if (dot_prod < -EPSILON &&  // A projection exists
+  // pitin: same as the start side, never prune the last remaining edge
+  if (pruned_route.edges.size() > 1u &&
+    dot_prod < -EPSILON &&  // A projection exists
     hypotf(vpx, vpy) > min_dist_from_goal_ &&  // We're not on the node to prune entire edge
     utils::distance(closest_pt_on_edge, goal_) <= max_dist_from_edge_)  // Close enough to edge
   {
